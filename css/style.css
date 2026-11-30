@@ -51,16 +51,9 @@ button { font-family: inherit; }
 
 .menu-bg {
   position: absolute;
-  inset: -2%;
+  inset: 0;
   background-size: cover;
   background-position: center;
-  filter: saturate(0.9) contrast(1.02) brightness(0.92);
-  transform: scale(1.04);
-  animation: slowDrift 40s ease-in-out infinite alternate;
-}
-@keyframes slowDrift {
-  from { transform: scale(1.04) translate3d(0, 0, 0); }
-  to   { transform: scale(1.10) translate3d(-1.5%, -1%, 0); }
 }
 
 .menu-vignette {
@@ -258,9 +251,7 @@ button { font-family: inherit; }
   inset: 0;
   background-size: cover;
   background-position: center;
-  transition: opacity 900ms ease, filter 900ms ease;
-  will-change: transform;
-  animation: slowDrift 50s ease-in-out infinite alternate;
+  transition: opacity 900ms ease;
 }
 .bg-tint {
   position: absolute;
