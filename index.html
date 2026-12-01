@@ -89,6 +89,85 @@
       <h2 class="settings-title">Settings</h2>
 
       <div class="settings-group">
+        <div class="settings-group-title">Answer mode</div>
+        <div class="mode-options">
+          <label class="mode-option">
+            <input type="radio" name="content" data-content="choice" />
+            <span class="mode-label">Multiple choice</span>
+            <span class="mode-desc">Pick the reading or meaning from four options.</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="content" data-content="typing" />
+            <span class="mode-label">Typing</span>
+            <span class="mode-desc">Type the kana or kanji for a prompt.</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="content" data-content="translate" />
+            <span class="mode-label">Translation</span>
+            <span class="mode-desc">Translate whole sentences between English and Japanese by typing.</span>
+          </label>
+        </div>
+
+        <div class="typing-controls" id="typingControls">
+          <div class="settings-group-title">Typing scripts</div>
+          <label class="toggle-row">
+            <span>Hiragana</span>
+            <input type="checkbox" data-typing-type="typeHiragana" />
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
+          <label class="toggle-row">
+            <span>Katakana</span>
+            <input type="checkbox" data-typing-type="typeKatakana" />
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
+          <label class="toggle-row">
+            <span>Kanji</span>
+            <input type="checkbox" data-typing-type="typeKanji" />
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="typing-controls" id="translateControls">
+          <div class="settings-group-title">Translation directions</div>
+          <label class="toggle-row">
+            <span>English → Japanese</span>
+            <input type="checkbox" data-translate-type="translateEnJa" />
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
+          <label class="toggle-row">
+            <span>Japanese → English</span>
+            <input type="checkbox" data-translate-type="translateJaEn" />
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title">Session</div>
+        <div class="mode-options">
+          <label class="mode-option">
+            <input type="radio" name="session" data-session="infinite" />
+            <span class="mode-label">Infinite</span>
+            <span class="mode-desc">Endless practice, questions keep coming.</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="session" data-session="cycle" />
+            <span class="mode-label">Cycle</span>
+            <span class="mode-desc">A set number of questions, then replay the ones you missed.</span>
+          </label>
+        </div>
+
+        <div class="cycle-controls" id="cycleControls">
+          <span class="cycle-label">Questions per cycle</span>
+          <div class="stepper">
+            <button type="button" class="stepper-btn" id="cycleDec" aria-label="Decrease">&#8722;</button>
+            <span class="stepper-value" id="cycleLengthValue">10</span>
+            <button type="button" class="stepper-btn" id="cycleInc" aria-label="Increase">&#43;</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-group" id="contentChoiceOpts">
         <div class="settings-group-title">Question types</div>
         <label class="toggle-row">
           <span>Hiragana questions</span>
@@ -150,6 +229,15 @@
         </label>
       </div>
 
+      <div class="settings-group">
+        <div class="settings-group-title">Display</div>
+        <label class="toggle-row">
+          <span>Blurred text boxes</span>
+          <input type="checkbox" data-setting="blurText" />
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+        </label>
+      </div>
+
       <p class="settings-note" id="settingsNote"></p>
 
       <button class="vn-button settings-close" id="closeSettings">Done</button>
@@ -160,10 +248,12 @@
 
 <script src="js/data/teachers.js"></script>
 <script src="js/data/emotions.js"></script>
+<script src="js/data/romaji.js"></script>
 <script src="js/data/hiragana.js"></script>
 <script src="js/data/katakana.js"></script>
 <script src="js/data/kanji.js"></script>
 <script src="js/data/words.js"></script>
+<script src="js/data/sentences.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

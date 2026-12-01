@@ -19,6 +19,7 @@
 
     history: [],
     stats: {},
+    cycle: null,
   };
 
   const ALL_LEVELS = ["N5", "N4", "N3", "N2", "N1"];
@@ -41,6 +42,15 @@
     lvlN2: true,
     lvlN1: true,
     teaching: true,
+    blurText: true,
+    content: "choice",     // "choice" | "typing" | "translate"
+    session: "infinite",   // "infinite" | "cycle"
+    cycleLength: 10,
+    typeHiragana: true,
+    typeKatakana: true,
+    typeKanji: true,
+    translateEnJa: true,
+    translateJaEn: true,
   };
   const SETTINGS_KEY = "learnHappilySettings";
   let settings = loadSettings();
@@ -48,7 +58,16 @@
   function loadSettings() {
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
-      if (raw) return Object.assign({}, DEFAULT_SETTINGS, JSON.parse(raw));
+      if (raw) {
+        const merged = Object.assign({}, DEFAULT_SETTINGS, JSON.parse(raw));
+        if (merged.mode) {
+          if (merged.mode === "typing") merged.content = "typing";
+          else if (merged.mode === "cycle") { merged.session = "cycle"; merged.content = "choice"; }
+          else merged.content = "choice";
+          delete merged.mode;
+        }
+        return merged;
+      }
     } catch (e) {  }
     return Object.assign({}, DEFAULT_SETTINGS);
   }
@@ -79,6 +98,13 @@
   const settingsOverlay = $("settings-overlay");
   const settingsNote = $("settingsNote");
   const wordLevelsEl = $("wordLevels");
+  const cycleControlsEl = $("cycleControls");
+  const typingControlsEl = $("typingControls");
+  const translateControlsEl = $("translateControls");
+  const contentChoiceOpts = $("contentChoiceOpts");
+  const cycleLengthValue = $("cycleLengthValue");
+  const cycleDec = $("cycleDec");
+  const cycleInc = $("cycleInc");
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const rand = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -144,6 +170,11 @@
     if (!bgs || !bgs.length) return;
     state.lastBackground = Math.max(0, Math.min(idx, bgs.length - 1));
     bgLayer.style.backgroundImage = `url("${encodeURI(bgs[state.lastBackground].file)}")`;
+  }
+
+  function applyBlurSetting() {
+    if (!stage) return;
+    stage.classList.toggle("no-blur", !settings.blurText);
   }
 
   let typeTimer = null;
@@ -264,12 +295,28 @@
     });
   }
 
-  function teachFor(item) {
-    if (item.teach) return item.teach;
-    if (item.type === "charToRomaji") {
-      return `<span class="jp">${item.char}</span> is read <b>${item.reading}</b>.`;
+  const HANDAKUTEN_CHARS = "ぱぴぷぺぽパピプペポ";
+  const DAKUTEN_CHARS =
+    "がぎぐげござじずぜぞだぢづでどばびぶべぼゔ" +
+    "ガギグゲゴザジズゼゾダヂヅデドバビブベボヴ";
+
+  function dakutenNote(ch) {
+    if ([...ch].some((c) => HANDAKUTEN_CHARS.includes(c))) {
+      return " The small circle (handakuten, ゜) changes the H sound to a P sound.";
     }
-    return `<span class="jp">${item.char}</span> is read <b>${item.reading}</b> and means <b>${item.meaning}</b>.`;
+    if ([...ch].some((c) => DAKUTEN_CHARS.includes(c))) {
+      return " The two dashes (dakuten, ゛) voice the consonant: K becomes G, S becomes Z, T becomes D, and H becomes B.";
+    }
+    return "";
+  }
+
+  function teachFor(item) {
+    if (item.type === "charToRomaji") {
+      const note = item.script === "kana" ? dakutenNote(item.char) : "";
+      return `<span class="jp">${item.char}</span> is read <b>${item.reading}</b>.${note}`;
+    }
+    const romaji = item.romaji || kanaToRomaji(item.reading || "");
+    return `<span class="jp">${item.char}</span> is read <b>${item.reading || ""}</b> <b>(${romaji})</b> and means <b>${item.meaning}</b>.`;
   }
 
   function buildPool() {
@@ -277,22 +324,22 @@
 
     if (settings.qHiragana) {
       HIRAGANA.forEach((k) => pool.push({
-        kind: "hiragana",
+        mode: "choice", kind: "hiragana", script: "kana",
         type: "charToRomaji",
         key: "h:" + k.char,
         char: k.char,
         reading: k.romaji,
-        teach: k.teach,
+        romaji: k.romaji,
       }));
     }
     if (settings.qKatakana) {
       KATAKANA.forEach((k) => pool.push({
-        kind: "katakana",
+        mode: "choice", kind: "katakana", script: "kana",
         type: "charToRomaji",
         key: "k:" + k.char,
         char: k.char,
         reading: k.romaji,
-        teach: k.teach,
+        romaji: k.romaji,
       }));
     }
     if (settings.qWords) {
@@ -301,11 +348,12 @@
         WORDS.forEach((w) => {
           if (levels.indexOf(w.level) === -1) return;
           pool.push({
-            kind: "word",
+            mode: "choice", kind: "word",
             type: "meaning",
             key: "w:" + w.word,
             char: w.word,
             reading: w.reading,
+            romaji: w.romaji,
             meaning: w.meaning,
             level: w.level,
           });
@@ -314,63 +362,17 @@
     }
     if (settings.qKanji) {
       KANJI.forEach((k) => pool.push({
-        kind: "kanji",
+        mode: "choice", kind: "kanji",
         type: "meaning",
         key: "j:" + k.char,
         char: k.char,
         reading: k.reading,
+        romaji: kanaToRomaji(k.reading),
         meaning: k.meaning,
       }));
     }
+    pool.forEach((it) => { it.teach = teachFor(it); });
     return pool;
-  }
-
-  function buildOptions(correct, type) {
-    let candidates;
-    if (type === "charToRomaji") {
-      candidates = shuffle([...HIRAGANA, ...KATAKANA].map((x) => x.romaji));
-    } else {
-      candidates = shuffle([...WORDS, ...KANJI].map((x) => x.meaning));
-    }
-    const seen = new Set([correct]);
-    const filler = [];
-    for (const c of candidates) {
-      if (filler.length >= 3) break;
-      if (seen.has(c)) continue;
-      seen.add(c);
-      filler.push(c);
-    }
-    const options = shuffle([correct, ...filler]);
-    return { options, answer: options.indexOf(correct) };
-  }
-
-  function toQuestion(item) {
-    if (item.type === "charToRomaji") {
-      const { options, answer } = buildOptions(item.reading, "charToRomaji");
-      return {
-        type: "charToRomaji",
-        key: item.key,
-        char: item.char,
-        teach: teachFor(item),
-        prompt: "What is the reading?",
-        options,
-        answer,
-        reading: item.reading,
-        meaning: null,
-      };
-    }
-    const { options, answer } = buildOptions(item.meaning, "meaning");
-    return {
-      type: "meaning",
-      key: item.key,
-      char: item.char,
-      teach: teachFor(item),
-      prompt: "What does it mean?",
-      options,
-      answer,
-      reading: item.reading,
-      meaning: item.meaning,
-    };
   }
 
   function pickNextQuestion(pool) {
@@ -430,6 +432,8 @@
     state.current = null;
     state.history = [];
     state.stats = {};
+    state.cycle = null;
+    state.cycleSeen = null;
     state.lastBackground = backgroundIndex || 0;
 
     stage.classList.add("fade-out");
@@ -458,7 +462,7 @@
 
     await wait(400);
 
-    state.pool = buildPool();
+    state.pool = buildPoolForContent();
     state.busy = false;
 
     if (state.pool.length === 0) {
@@ -467,85 +471,79 @@
       return;
     }
 
-    askNext();
+    applyBlurSetting();
+    beginSession();
   }
 
-  async function askNext() {
-    if (state.paused) return;
-    const item = pickNextQuestion(state.pool);
-    if (!item) { pauseMenu("empty"); return; }
+  function buildPoolForContent() {
+    if (settings.content === "typing") return typingPool();
+    if (settings.content === "translate") return translatePool();
+    return buildPool();
+  }
 
-    const q = toQuestion(item);
-    state.current = q;
+  function beginSession() {
+    if (settings.session === "cycle") {
+      startCycle();
+    } else {
+      nextInfinite();
+    }
+  }
+
+  // ---- Unified presentation layer -------------------------------------
+  // Each content mode (choice / typing / translate) builds items with a
+  // `.mode` field. presentItem() asks the question and shows the right
+  // answer UI; when answered it calls completeItem(isCorrect), which
+  // records the result and advances the current session (infinite/cycle).
+
+  async function presentItem(item) {
+    if (state.paused) return false;
+    if (!item) { pauseMenu("empty"); return false; }
+
+    state.current = item;
     state.busy = true;
     state.answeredCurrent = false;
 
     const askEmotion = state.teacherId === "ayana" ? "smug" : "concerned";
     setSprite(askEmotion, false);
 
-    const askLine = q.type === "meaning"
-      ? `What does <span class="jp">${q.char}</span> mean?`
-      : `What is <span class="jp">${q.char}</span>?`;
+    let askLine;
+    if (item.mode === "choice") {
+      askLine = item.type === "meaning"
+        ? `What does <span class="jp">${item.char}</span> mean?`
+        : `What is <span class="jp">${item.char}</span>?`;
+    } else if (item.mode === "typing") {
+      askLine = item.script === "kanji"
+        ? `Type the kanji for <b>${item.meaning}</b> <b>(${item.romaji}</b>).`
+        : `Type the ${item.script} for <b>${item.romaji}</b>.`;
+    } else {
+      askLine = item.direction === "en-ja"
+        ? `Translate into Japanese: <b>${item.english}</b>`
+        : `Translate into English: <span class="jp">${item.japanese}</span>`;
+    }
     await say(askLine, { wait: 1000 });
 
-    if (state.paused) { state.busy = false; return; }
-    showChoices(q);
+    if (state.paused) { state.busy = false; return false; }
+
+    if (item.mode === "choice") showChoiceOptions(item);
+    else showTextInput(item);
+
     state.busy = false;
+    return true;
   }
 
-  function showChoices(q) {
-    choicesEl.innerHTML = "";
-    const big = document.createElement("div");
-    big.className = "prompt-char";
-    big.textContent = q.char;
-    if (q.type === "meaning") big.style.fontSize = "clamp(3rem, 9vh, 5rem)";
-    choicesEl.appendChild(big);
-
-    const tag = document.createElement("div");
-    tag.className = "prompt-tag";
-    tag.textContent = q.prompt;
-    choicesEl.appendChild(tag);
-
-    q.options.forEach((opt, i) => {
-      const b = document.createElement("button");
-      b.className = "vn-button choice-button";
-      b.textContent = opt;
-      b.dataset.index = i;
-      b.addEventListener("click", () => onAnswer(i, b));
-      choicesEl.appendChild(b);
-    });
-
-    choicesEl.classList.add("visible");
-    state.answeredCurrent = false;
-  }
-
-  async function onAnswer(index, btn) {
-    if (state.paused || state.busy || state.answeredCurrent) return;
-    state.answeredCurrent = true;
-    state.busy = true;
-    const q = state.current;
-    const isCorrect = index === q.answer;
-
-    const btns = Array.from(choicesEl.querySelectorAll(".choice-button"));
-    btns.forEach((b) => { b.disabled = true; });
-
+  async function completeItem(isCorrect) {
+    const item = state.current;
     state.total++;
-
     if (isCorrect) {
       state.correct++;
       state.streak++;
       state.bestStreak = Math.max(state.bestStreak, state.streak);
-      btn.classList.add("correct");
     } else {
       state.streak = 0;
-      btn.classList.add("wrong");
-      btns[q.answer].classList.add("correct");
     }
-
-    const stats = state.stats[q.key] || (state.stats[q.key] = { correct: 0, wrong: 0 });
+    const stats = state.stats[item.key] || (state.stats[item.key] = { correct: 0, wrong: 0 });
     if (isCorrect) stats.correct++; else stats.wrong++;
-    state.history.push(q.key);
-
+    state.history.push(item.key);
     updateHud();
 
     bgTint.classList.remove("flash-good", "flash-bad");
@@ -558,19 +556,365 @@
     if (isCorrect) setSprite(ladderEmotion(goodEmotions(), correctRatio));
     else setSprite(ladderEmotion(badEmotions(), wrongRatio));
 
-    await wait(750);
+    await wait(700);
     choicesEl.classList.remove("visible");
-    await wait(240);
+    await wait(220);
 
-    await say(isCorrect ? "Correct." : "Incorrect.", { wait: 1100 });
+    await say(isCorrect ? "Correct." : "Incorrect.", { wait: 1000 });
 
-    if (settings.teaching && q.teach) {
+    const teach = item.teach;
+    if (settings.teaching && teach) {
       setSprite(state.teacherId === "ayana" ? "neutral" : "regular", false);
-      await say(q.teach, { wait: 4200 });
+      await say(teach, { wait: 3800 });
     }
 
     await wait(120);
-    askNext();
+
+    if (settings.session === "cycle") {
+      advanceCycle(isCorrect);
+    } else {
+      nextInfinite();
+    }
+  }
+
+  function nextInfinite() {
+    if (state.paused) return;
+    const item = pickNextQuestion(state.pool);
+    presentItem(item);
+  }
+
+  // ---- Cycle session ---------------------------------------------------
+
+  function startCycle() {
+    const size = Math.min(settings.cycleLength, state.pool.length);
+    if (!state.cycleSeen) state.cycleSeen = new Set();
+    let fresh = state.pool.filter((it) => !state.cycleSeen.has(it.key));
+    if (fresh.length < size) {
+      state.cycleSeen = new Set();
+      fresh = state.pool.slice();
+    }
+    const picked = shuffle(fresh).slice(0, size);
+    picked.forEach((it) => state.cycleSeen.add(it.key));
+    state.cycle = {
+      questions: picked.map((it) => it),
+      index: 0,
+      wrong: [],
+      roundSize: picked.length,
+      phase: "main",
+    };
+    state.history = [];
+    presentCycleQuestion();
+  }
+
+  function presentCycleQuestion() {
+    const c = state.cycle;
+    if (!c) return;
+    if (c.index >= c.questions.length) {
+      finishCycleRound();
+      return;
+    }
+    presentItem(c.questions[c.index]);
+  }
+
+  function advanceCycle(isCorrect) {
+    const c = state.cycle;
+    if (!c) { nextInfinite(); return; }
+    if (!isCorrect) {
+      const item = c.questions[c.index];
+      if (item && !c.wrong.some((w) => w.key === item.key)) c.wrong.push(item);
+    }
+    c.index++;
+    presentCycleQuestion();
+  }
+
+  async function finishCycleRound() {
+    const c = state.cycle;
+    if (!c) return;
+
+    if (c.wrong.length > 0) {
+      state.busy = true;
+      await say("Let's review the ones you missed.", { wait: 1400 });
+      c.questions = shuffle(c.wrong.slice());
+      c.wrong = [];
+      c.index = 0;
+      c.phase = "review";
+      state.busy = false;
+      presentCycleQuestion();
+      return;
+    }
+
+    state.busy = true;
+    await say("Cycle complete! Every answer was correct.", { wait: 1200 });
+    state.busy = false;
+    showCycleChoices();
+  }
+
+  function showCycleChoices() {
+    state.paused = true;
+    clearTyping();
+    choicesEl.innerHTML = "";
+
+    const tag = document.createElement("div");
+    tag.className = "prompt-tag";
+    tag.textContent = "Cycle complete";
+    choicesEl.appendChild(tag);
+
+    const again = document.createElement("button");
+    again.className = "vn-button choice-button";
+    again.textContent = "Replay these " + state.cycle.roundSize + " questions";
+    again.addEventListener("click", () => {
+      choicesEl.classList.remove("visible");
+      choicesEl.innerHTML = "";
+      state.paused = false;
+      startCycle();
+    });
+    choicesEl.appendChild(again);
+
+    const next = document.createElement("button");
+    next.className = "vn-button choice-button";
+    next.textContent = "Next " + Math.min(settings.cycleLength, state.pool.length) + " questions";
+    next.addEventListener("click", () => {
+      choicesEl.classList.remove("visible");
+      choicesEl.innerHTML = "";
+      state.paused = false;
+      startCycle();
+    });
+    choicesEl.appendChild(next);
+
+    const end = document.createElement("button");
+    end.className = "vn-button choice-button";
+    end.textContent = "End session";
+    end.addEventListener("click", () => {
+      choicesEl.classList.remove("visible");
+      choicesEl.innerHTML = "";
+      state.paused = false;
+      goToMenu();
+    });
+    choicesEl.appendChild(end);
+
+    textbox.classList.add("visible");
+    tbText.innerHTML = `<span class="flash-good">Nice work! You finished this cycle.</span>`;
+    tbNext.classList.remove("show");
+    choicesEl.classList.add("visible");
+  }
+
+  function typingPool() {
+    const pool = [];
+    if (settings.typeHiragana) HIRAGANA.forEach((k) => pool.push({
+      mode: "typing", kind: "typing", script: "hiragana", key: "th:" + k.char,
+      char: k.char, romaji: k.romaji, answer: k.char, prompt: "Type the hiragana for",
+      accept: [k.char, k.romaji],
+      teach: `<span class="jp">${k.char}</span> is read <b>${k.romaji}</b>.`,
+    }));
+    if (settings.typeKatakana) KATAKANA.forEach((k) => pool.push({
+      mode: "typing", kind: "typing", script: "katakana", key: "tk:" + k.char,
+      char: k.char, romaji: k.romaji, answer: k.char, prompt: "Type the katakana for",
+      accept: [k.char, k.romaji],
+      teach: `<span class="jp">${k.char}</span> is read <b>${k.romaji}</b>.`,
+    }));
+    if (settings.typeKanji) KANJI.forEach((k) => pool.push({
+      mode: "typing", kind: "typing", script: "kanji", key: "tj:" + k.char,
+      char: k.char, reading: k.reading, romaji: kanaToRomaji(k.reading),
+      meaning: k.meaning, answer: k.char, prompt: "Type the kanji for",
+      accept: [k.char, kanaToRomaji(k.reading)],
+      teach: `<span class="jp">${k.char}</span> is read <b>${k.reading}</b> <b>(${kanaToRomaji(k.reading)})</b> and means <b>${k.meaning}</b>.`,
+    }));
+    return pool;
+  }
+
+  function translatePool() {
+    const pool = [];
+    const levels = enabledWordLevels();
+    SENTENCES.forEach((s, i) => {
+      if (levels.length && levels.indexOf(s.level) === -1) return;
+      if (settings.translateEnJa) {
+        pool.push({
+          mode: "translate", direction: "en-ja", level: s.level,
+          key: "sen:" + i + ":en-ja",
+          english: s.english, japanese: s.japanese, reading: s.reading, romaji: s.romaji,
+          prompt: "Type it in Japanese",
+          accept: [s.japanese, s.reading, s.romaji],
+          teach: `<span class="jp">${s.japanese}</span> <b>(${s.romaji})</b> means <b>${s.english}</b>.`,
+        });
+      }
+      if (settings.translateJaEn) {
+        pool.push({
+          mode: "translate", direction: "ja-en", level: s.level,
+          key: "sen:" + i + ":ja-en",
+          english: s.english, japanese: s.japanese, reading: s.reading, romaji: s.romaji,
+          prompt: "Type it in English",
+          accept: englishAcceptList(s.english),
+          teach: `<span class="jp">${s.japanese}</span> <b>(${s.romaji})</b> means <b>${s.english}</b>.`,
+        });
+      }
+    });
+    return pool;
+  }
+
+  function englishAcceptList(english) {
+    const list = [english];
+    // accept without trailing punctuation and article variations
+    list.push(english.replace(/[.?!]+$/, ""));
+    list.push(english.replace(/[.?!]+$/, "").replace(/^to\s+/i, ""));
+    return list;
+  }
+
+  function normalizeTyping(s) {
+    return String(s || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s\u3000]+/g, "")
+      .replace(/[.,!?。、！？'"'"]/g, "")
+      .replace(/[’']/g, "'");
+  }
+
+  function answerMatches(item, raw) {
+    const val = normalizeTyping(raw);
+    if (!val) return false;
+    const list = item.accept || (item.answer ? [item.answer] : []);
+    return list.some((a) => normalizeTyping(a) === val);
+  }
+
+  function showTextInput(item) {
+    choicesEl.innerHTML = "";
+
+    const tag = document.createElement("div");
+    tag.className = "prompt-tag";
+    tag.textContent = item.prompt;
+    choicesEl.appendChild(tag);
+
+    const spec = document.createElement("div");
+    spec.className = "prompt-char typing-spec";
+    if (item.mode === "translate") {
+      if (item.direction === "en-ja") {
+        spec.textContent = item.english;
+        spec.classList.add("spec-en");
+        spec.style.fontSize = "clamp(1.4rem, 5vh, 2.4rem)";
+      } else {
+        spec.textContent = item.japanese;
+        spec.style.fontSize = "clamp(1.8rem, 6vh, 2.8rem)";
+      }
+    } else if (item.script === "kanji") {
+      spec.textContent = item.meaning;
+      spec.style.fontSize = "clamp(1.6rem, 6vh, 3rem)";
+    } else {
+      spec.textContent = item.romaji;
+    }
+    choicesEl.appendChild(spec);
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "typing-input";
+    input.setAttribute("autocomplete", "off");
+    input.setAttribute("autocapitalize", "off");
+    input.setAttribute("autocorrect", "off");
+    input.setAttribute("spellcheck", "false");
+    input.setAttribute("lang", item.mode === "translate" && item.direction === "ja-en" ? "en" : "ja");
+    input.placeholder = item.mode === "translate" && item.direction === "ja-en" ? "Type in English" : "Type here";
+    choicesEl.appendChild(input);
+
+    const row = document.createElement("div");
+    row.className = "typing-buttons";
+
+    const submit = document.createElement("button");
+    submit.className = "vn-button choice-button typing-submit";
+    submit.textContent = "Check";
+    row.appendChild(submit);
+
+    const reveal = document.createElement("button");
+    reveal.className = "vn-button choice-button typing-skip";
+    reveal.textContent = "Show answer";
+    row.appendChild(reveal);
+
+    choicesEl.appendChild(row);
+    choicesEl.classList.add("visible");
+
+    const finish = (correct) => {
+      if (state.answeredCurrent) return;
+      state.answeredCurrent = true;
+      input.disabled = true;
+      submit.disabled = true;
+      reveal.disabled = true;
+      completeItem(correct);
+    };
+
+    submit.addEventListener("click", () => finish(answerMatches(item, input.value)));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); submit.click(); }
+    });
+    reveal.addEventListener("click", () => finish(false));
+
+    setTimeout(() => input.focus(), 60);
+  }
+
+  // ---- Choice mode -----------------------------------------------------
+
+  function optionsForChoice(item) {
+    const correct = item.type === "charToRomaji" ? item.reading : item.meaning;
+    let candidates;
+    if (item.type === "charToRomaji") {
+      candidates = shuffle([...HIRAGANA, ...KATAKANA].map((x) => x.romaji));
+    } else {
+      candidates = shuffle([...WORDS, ...KANJI].map((x) => x.meaning));
+    }
+    const seen = new Set([correct]);
+    const filler = [];
+    for (const c of candidates) {
+      if (filler.length >= 3) break;
+      if (seen.has(c)) continue;
+      seen.add(c);
+      filler.push(c);
+    }
+    const options = shuffle([correct, ...filler]);
+    return { options, answer: options.indexOf(correct) };
+  }
+
+  function showChoiceOptions(item) {
+    const { options, answer } = optionsForChoice(item);
+    item.options = options;
+    item.answer = answer;
+
+    choicesEl.innerHTML = "";
+    const big = document.createElement("div");
+    big.className = "prompt-char";
+    big.textContent = item.char;
+    if (item.type === "meaning") big.style.fontSize = "clamp(3rem, 9vh, 5rem)";
+    choicesEl.appendChild(big);
+
+    const tag = document.createElement("div");
+    tag.className = "prompt-tag";
+    tag.textContent = item.type === "meaning" ? "What does it mean?" : "What is the reading?";
+    choicesEl.appendChild(tag);
+
+    options.forEach((opt, i) => {
+      const b = document.createElement("button");
+      b.className = "vn-button choice-button";
+      b.textContent = opt;
+      b.dataset.index = i;
+      b.addEventListener("click", () => onChoiceAnswer(i));
+      choicesEl.appendChild(b);
+    });
+
+    choicesEl.classList.add("visible");
+    state.answeredCurrent = false;
+  }
+
+  function onChoiceAnswer(index) {
+    if (state.paused || state.busy || state.answeredCurrent) return;
+    state.answeredCurrent = true;
+    const item = state.current;
+    const isCorrect = index === item.answer;
+
+    const btns = Array.from(choicesEl.querySelectorAll(".choice-button"));
+    btns.forEach((b) => { b.disabled = true; });
+    if (isCorrect) {
+      if (btns[index]) btns[index].classList.add("correct");
+    } else {
+      if (btns[index]) btns[index].classList.add("wrong");
+      if (btns[item.answer]) btns[item.answer].classList.add("correct");
+    }
+
+    completeItem(isCorrect);
   }
 
   async function pauseMenu(reason) {
@@ -609,8 +953,14 @@
         choicesEl.innerHTML = "";
         state.paused = false;
 
-        if (!state.current || state.answeredCurrent) askNext();
-        else { showChoices(state.current); state.busy = false; }
+        if (!state.current || state.answeredCurrent) {
+          if (settings.session === "cycle") presentCycleQuestion();
+          else nextInfinite();
+        } else {
+          if (state.current.mode === "choice") showChoiceOptions(state.current);
+          else showTextInput(state.current);
+          state.busy = false;
+        }
       });
       choicesEl.appendChild(resume);
     }
@@ -694,8 +1044,23 @@
       const key = input.dataset.setting;
       input.checked = !!settings[key];
     });
+    document.querySelectorAll("[data-content]").forEach((input) => {
+      input.checked = settings.content === input.dataset.content;
+    });
+    document.querySelectorAll("[data-session]").forEach((input) => {
+      input.checked = settings.session === input.dataset.session;
+    });
     updateWordLevelsState();
+    updateModeControls();
     validateQuestionSettings();
+    if (cycleLengthValue) cycleLengthValue.textContent = settings.cycleLength;
+  }
+
+  function updateModeControls() {
+    if (cycleControlsEl) cycleControlsEl.classList.toggle("active", settings.session === "cycle");
+    if (typingControlsEl) typingControlsEl.classList.toggle("active", settings.content === "typing");
+    if (translateControlsEl) translateControlsEl.classList.toggle("active", settings.content === "translate");
+    if (contentChoiceOpts) contentChoiceOpts.classList.toggle("inactive", settings.content !== "choice");
   }
 
   function updateWordLevelsState() {
@@ -704,15 +1069,22 @@
   }
 
   function validateQuestionSettings() {
-    if (!settings.qHiragana && !settings.qKatakana && !settings.qKanji && !settings.qWords) {
-      settingsNote.textContent = "At least one question type should stay on.";
+    let ok;
+    if (settings.content === "typing") {
+      ok = settings.typeHiragana || settings.typeKatakana || settings.typeKanji;
+      settingsNote.textContent = ok ? "" : "Pick at least one typing script.";
+    } else if (settings.content === "translate") {
+      ok = settings.translateEnJa || settings.translateJaEn;
+      settingsNote.textContent = ok ? "" : "Pick at least one translation direction.";
     } else {
-      settingsNote.textContent = "";
+      ok = settings.qHiragana || settings.qKatakana || settings.qKanji || settings.qWords;
+      settingsNote.textContent = ok ? "" : "At least one question type should stay on.";
     }
   }
 
   function openSettings() {
     syncSettingsInputs();
+    applyBlurSetting();
     state.paused = true;
     settingsOverlay.classList.add("open");
   }
@@ -729,8 +1101,58 @@
       saveSettings();
       updateWordLevelsState();
       validateQuestionSettings();
+      applyBlurSetting();
     });
   });
+
+  document.querySelectorAll("[data-content]").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      settings.content = input.dataset.content;
+      saveSettings();
+      updateModeControls();
+      validateQuestionSettings();
+    });
+  });
+
+  document.querySelectorAll("[data-session]").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      settings.session = input.dataset.session;
+      saveSettings();
+      updateModeControls();
+      validateQuestionSettings();
+    });
+  });
+
+  document.querySelectorAll("[data-typing-type]").forEach((input) => {
+    input.addEventListener("change", () => {
+      settings[input.dataset.typingType] = input.checked;
+      saveSettings();
+      validateQuestionSettings();
+    });
+  });
+
+  document.querySelectorAll("[data-translate-type]").forEach((input) => {
+    input.addEventListener("change", () => {
+      settings[input.dataset.translateType] = input.checked;
+      saveSettings();
+      validateQuestionSettings();
+    });
+  });
+
+  if (cycleDec && cycleInc) {
+    cycleDec.addEventListener("click", () => {
+      settings.cycleLength = Math.max(2, settings.cycleLength - 1);
+      cycleLengthValue.textContent = settings.cycleLength;
+      saveSettings();
+    });
+    cycleInc.addEventListener("click", () => {
+      settings.cycleLength = Math.min(50, settings.cycleLength + 1);
+      cycleLengthValue.textContent = settings.cycleLength;
+      saveSettings();
+    });
+  }
 
   $("openSettingsFromGame").addEventListener("click", openSettings);
   $("closeSettings").addEventListener("click", closeSettings);
@@ -758,8 +1180,13 @@
     stage.classList.remove("fade-out");
   }
 
+  function isTypingTarget(el) {
+    return el && el.closest && el.closest(".typing-input, input, textarea");
+  }
+
   function advance() {
     if (state.paused) return;
+    if (settings.content !== "choice" && choicesEl.classList.contains("visible")) return;
     if (skipTyping()) return;
     flushAdvance();
   }
@@ -767,11 +1194,13 @@
   stage.addEventListener("click", (e) => {
     if (e.target.closest("button")) return;
     if (e.target.closest(".settings-overlay")) return;
+    if (isTypingTarget(e.target)) return;
     if (state.paused) return;
     if (choicesEl.classList.contains("visible")) return;
     advance();
   });
   window.addEventListener("keydown", (e) => {
+    if (isTypingTarget(document.activeElement)) return;
     if (e.key === " " || e.key === "Enter") { advance(); }
     if (e.key === "Escape") closeSettings();
   });
@@ -789,4 +1218,6 @@
   });
 
   window.__learnHappily = { state, settings };
+
+  applyBlurSetting();
 })();
